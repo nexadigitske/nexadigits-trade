@@ -1,0 +1,72 @@
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nexadigits</title>
+<style>body{background:#07111f;color:#fff;font-family:Arial;margin:0;padding:15px;text-align:center}
+.top{display:flex;justify-content:space-between;align-items:center}button{background:#00c853;color:#fff;border:0;padding:13px;border-radius:10px;font-weight:bold;width:48%;margin:4px 0}.red{background:#e53935}.blue{background:#1565c0}
+select,input{width:100%;padding:12px;margin:6px 0;border-radius:8px;border:0;font-size:16px;box-sizing:border-box}
+#price{font-size:38px;font-weight:bold}#digit{font-size:64px;color:#00e676;font-weight:bold}
+.digits{display:flex;gap:4px}.d{flex:1;background:#12233d;padding:8px 0;border-radius:8px;font-size:13px}.d b{display:block;font-size:18px}
+.card{background:#0e1d33;padding:15px;border-radius:15px;margin:12px 0}</style></head><body>
+<div class="top"><h2>NEXA<span style="color:#00e676">DIGITS</span></h2><button class="blue" style="width:auto" onclick="login()">Login Deriv</button></div>
+<p id="bal">Not logged in</p>
+<select id="market" onchange="changeMarket()">
+<option value="R_10">Volatility 10</option><option value="R_25">Volatility 25</option>
+<option value="R_50">Volatility 50</option><option value="R_75">Volatility 75</option>
+<option value="R_100" selected>Volatility 100</option>
+<option value="1HZ10V">Volatility 10 (1s)</option><option value="1HZ100V">Volatility 100 (1s)</option></select>
+<div class="card"><div id="price">--</div><div id="digit">-</div>
+<div class="digits" id="stats"></div><p>Last 1000 ticks digit %</p></div>
+<div class="card">
+<select id="type"><option value="overunder">Over / Under</option><option value="evenodd">Even / Odd</option><option value="matchdiff">Matches / Differs</option></select>
+<label>Prediction Digit</label>
+<select id="barrier"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
+<label>Stake $</label><input id="stake" type="number" value="1">
+<label>Ticks</label><input id="ticks" type="number" value="1">
+<button id="b1" onclick="trade(1)">OVER 5</button>
+<button id="b2" class="red" onclick="trade(2)">UNDER 5</button>
+<p id="msg"></p></div>
+<script>
+const CLIENT_ID='35obMCAcF85pyAs7M5q1e';
+const REDIRECT='https://nexadigitske.github.io/nexadigits-trade/';
+let token=localStorage.getItem('access_token'),ws,counts=Array(10).fill(0),total=0;
+function b64(a){return btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+async function login(){
+let v=b64(crypto.getRandomValues(new Uint8Array(32)));
+let c=b64(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)));
+let s=crypto.randomUUID();
+sessionStorage.setItem('verifier',v);sessionStorage.setItem('state',s);
+let u=new URL('https://auth.deriv.com/oauth2/auth');
+u.searchParams.set('response_type','code');u.searchParams.set('client_id',CLIENT_ID);
+u.searchParams.set('redirect_uri',REDIRECT);u.searchParams.set('scope','trade account_manage');
+u.searchParams.set('state',s);u.searchParams.set('code_challenge',c);u.searchParams.set('code_challenge_method','S256');
+location.href=u}
+async function callback(){
+let q=new URLSearchParams(location.search),code=q.get('code');
+if(!code)return;
+let r=await fetch('https://auth.deriv.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+body:new URLSearchParams({grant_type:'authorization_code',client_id:CLIENT_ID,code:code,redirect_uri:REDIRECT,code_verifier:sessionStorage.getItem('verifier')})});
+let d=await r.json();
+if(d.access_token){token=d.access_token;localStorage.setItem('access_token',token);history.replaceState({},'',location.pathname);connect()}
+else msg.textContent='Login error: '+JSON.stringify(d)}
+function draw(){stats.innerHTML=counts.map((c,i)=>`<div class="d"><b>${i}</b>${total?(c/total*100).toFixed(1):0}%</div>`).join('')}
+function connect(){if(ws)ws.close();
+ws=new WebSocket('wss://ws.derivws.com/websockets/v3?app_id='+CLIENT_ID);
+ws.onopen=()=>{ws.send(JSON.stringify({ticks_history:market.value,count:1000,end:'latest',style:'ticks'}));
+ws.send(JSON.stringify({ticks:market.value,subscribe:1}));
+if(token)ws.send(JSON.stringify({authorize:token}))};
+ws.onmessage=e=>{let d=JSON.parse(e.data);
+if(d.history){counts=Array(10).fill(0);total=0;d.history.prices.forEach(p=>{counts[p.toFixed(2).slice(-1)]++;total++});draw()}
+if(d.tick){let p=d.tick.quote.toFixed(2);price.textContent=p;digit.textContent=p.slice(-1);counts[p.slice(-1)]++;total++;draw()}
+if(d.authorize)bal.textContent=d.authorize.loginid+' | $'+d.authorize.balance;
+if(d.buy)msg.textContent='✅ Bought ID '+d.buy.contract_id;
+if(d.error)msg.textContent='❌ '+d.error.message}}
+function changeMarket(){counts=Array(10).fill(0);total=0;connect()}
+function labels(){let t=type.value,b=barrier.value;
+b1.textContent=t=='overunder'?'OVER '+b:t=='evenodd'?'EVEN':'MATCHES '+b;
+b2.textContent=t=='overunder'?'UNDER '+b:t=='evenodd'?'ODD':'DIFFERS '+b}
+type.onchange=barrier.onchange=labels;labels();draw();callback();connect();
+function trade(side){if(!token)return alert('Login with Deriv first');
+let map={overunder:['DIGITOVER','DIGITUNDER'],evenodd:['DIGITEVEN','DIGITODD'],matchdiff:['DIGITMATCH','DIGITDIFF']};
+let ct=map[type.value][side-1];
+let c={amount:+stake.value,basis:'stake',contract_type:ct,currency:'USD',duration:+ticks.value,duration_unit:'t',symbol:market.value};
+if(ct!='DIGITEVEN'&&ct!='DIGITODD')c.barrier=barrier.value;
+ws.send(JSON.stringify({buy:1,price:+stake.value,parameters:c}))}
+</script></body></html>
